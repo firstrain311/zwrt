@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       branch:
-        description: "源码分支 (推荐 next)"
+        description: "源码分支 (上游现为 master)"
         required: true
-        default: "next"
+        default: "master"
         type: string
 
       device_profile:
@@ -267,11 +267,28 @@ jobs:
         id: resolve
         env:
           EXTRA_RAW: ${{ inputs.extra_devices }}
+          BRANCH_IN: ${{ inputs.branch }}
         run: |
           if [ -d "$GITHUB_WORKSPACE/target/linux/zte" ]; then
             SRC_DIR="$GITHUB_WORKSPACE"
           else
-            git clone --depth=1 -b "${{ inputs.branch }}" https://github.com/fxfall/ZWRT.git /tmp/zwrt_meta
+            BRANCH="$(echo "${BRANCH_IN:-master}" | xargs)"
+            [ -n "$BRANCH" ] || BRANCH="master"
+            echo "源码分支: [$BRANCH]"
+            if ! git ls-remote --exit-code --heads https://github.com/fxfall/ZWRT.git "refs/heads/$BRANCH" >/dev/null; then
+              echo "::error::无法访问 fxfall/ZWRT 或分支不存在: '$BRANCH'（上游现仅有 master 分支）"
+              exit 1
+            fi
+            for i in 1 2 3; do
+              rm -rf /tmp/zwrt_meta
+              git clone --depth=1 --branch "$BRANCH" https://github.com/fxfall/ZWRT.git /tmp/zwrt_meta && break
+              if [ "$i" = "3" ]; then
+                echo "::error::克隆 fxfall/ZWRT 失败（分支: $BRANCH）"
+                exit 1
+              fi
+              echo "克隆失败，第 $i 次重试..."
+              sleep 5
+            done
             SRC_DIR="/tmp/zwrt_meta"
           fi
 
@@ -429,11 +446,26 @@ jobs:
         continue-on-error: true
 
       - name: Prepare ZWRT source directory
+        env:
+          BRANCH_IN: ${{ inputs.branch }}
         run: |
           if [ -d "$GITHUB_WORKSPACE/target/linux/zte" ]; then
             echo "BUILD_DIR=$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
           else
-            git clone --depth=1 -b "${{ inputs.branch }}" https://github.com/fxfall/ZWRT.git "$GITHUB_WORKSPACE/zwrt"
+            BRANCH="$(echo "${BRANCH_IN:-master}" | xargs)"
+            [ -n "$BRANCH" ] || BRANCH="master"
+            echo "源码分支: [$BRANCH]"
+            rm -rf "$GITHUB_WORKSPACE/zwrt"
+            for i in 1 2 3; do
+              rm -rf "$GITHUB_WORKSPACE/zwrt"
+              git clone --depth=1 --branch "$BRANCH" https://github.com/fxfall/ZWRT.git "$GITHUB_WORKSPACE/zwrt" && break
+              if [ "$i" = "3" ]; then
+                echo "::error::克隆 fxfall/ZWRT 失败（分支: $BRANCH）"
+                exit 1
+              fi
+              echo "克隆失败，第 $i 次重试..."
+              sleep 5
+            done
             echo "BUILD_DIR=$GITHUB_WORKSPACE/zwrt" >> "$GITHUB_ENV"
           fi
 
@@ -475,6 +507,7 @@ jobs:
           restore-keys: |
             zwrt-ccache-v4-${{ inputs.branch }}-${{ matrix.target }}-
             zwrt-ccache-v4-${{ inputs.branch }}-
+            zwrt-ccache-v4-
             zwrt-ccache-v3-${{ inputs.branch }}-${{ matrix.target }}-
 
       - name: Update & install feeds + third-party plugins
